@@ -8,6 +8,7 @@ current_folder = pwd;
 gsp_folder = "../shared-model-data/gsp-csvs";
 
 gsp_path = current_folder + gsp_folder;
+diary(fullfile(current_folder, "gsp_metrics_output.log"));
 
 %% read in files
 cd(gsp_folder)
@@ -35,10 +36,15 @@ for i=num_files:-1:1 % backwards to preallocate struct on 1st loop
                            'ConvertFrom','posixtime','TimeZone','UTC');
 end
 
+%% print run header
+fprintf("==Ground Station Pass Metrics for %d Orbits:==\n", num_files)
 
 %% print per orbit metrics
+
 fprintf("Metrics by Ground Station Pass:\n")
-fprintf("Altitude(km) \tAvg(s) \t\tStd(s) \t\tMin(s),\tMax(s) \t\tTyp Gap(s)\tMax Gap\n")
+fprintf("%-7s %12s %12s %12s %12s %12s %16s %14s\n", ...
+        "Orbit", "Altitude(km)", "Avg(s)", "Std(s)", "Min(s)", ...
+        "Max(s)", "Typical Gap(s)", "Max Gap(s)")
 
 for i=1:num_files
     Orbit(i).avg_gsp_len = mean(Orbit(i).gsp_length);
@@ -50,7 +56,8 @@ for i=1:num_files
     Orbit(i).avg_gap = median(gaps);
     Orbit(i).longest_gap = max(gaps);
     
-    fprintf("(%d)%.1f \t%.2f \t\t%.3f \t\t[%.2f,\t%.2f] \t%.2f\t%.2f\n", i, Orbit(i).alt, ...
+    fprintf("%-7d %12.1f %12.2f %12.3f %12.2f %12.2f %16.2f %14.2f\n", ...
+            i, Orbit(i).alt, ...
             Orbit(i).avg_gsp_len, Orbit(i).std_gsp_len, ...
             Orbit(i).min_gsp_len, Orbit(i).max_gsp_len, ...
             Orbit(i).avg_gap, Orbit(i).longest_gap)
@@ -58,7 +65,9 @@ end
 
 %% print per day metrics
 fprintf("\nMetrics by Day:\n")
-fprintf("Altitude(km) \tAvg(gsp/day) \tMin,\tMax \t\tMed(sec/day) \tStd \tMin,\tMax\n")
+fprintf("%-7s %12s %12s %12s %12s %14s %12s %12s %12s\n", ...
+        "Orbit", "Altitude(km)", "Avg GSP/day", "Min GSP/day", ...
+        "Max GSP/day", "Med sec/day", "Std sec/day", "Min sec/day", "Max sec/day")
 
 
 for i=1:num_files
@@ -77,7 +86,7 @@ for i=1:num_files
     Orbit(i).min_sec_per_day = min(Orbit(i).sum_sec_per_day);
     Orbit(i).max_sec_per_day = max(Orbit(i).sum_sec_per_day);
     
-    fprintf("(%d)%.1f \t%.2f \t\t[%.2f,\t%.2f] \t\t%.3f \t%.2f \t[%.1f,\t%.1f]\n", ...
+    fprintf("%-7d %12.1f %12.2f %12.2f %12.2f %14.3f %12.2f %12.1f %12.1f\n", ...
             i, Orbit(i).alt, Orbit(i).avg_gsp_per_day, ...
             Orbit(i).min_gsp_per_day, Orbit(i).max_gsp_per_day, ...
             Orbit(i).med_sec_per_day, ...
@@ -87,7 +96,9 @@ end
 
 %% compute by week metrics
 fprintf("\nMetrics by Week:\n")
-fprintf("Altitude(km) \tMed(gsp/week) \tMin,\tMax \t\tMed(s/week) \tMin,\tMax\n")
+fprintf("%-7s %12s %14s %12s %12s %14s %12s %12s\n", ...
+        "Orbit", "Altitude(km)", "Med GSP/week", "Min GSP/week", ...
+        "Max GSP/week", "Med sec/week", "Min sec/week", "Max sec/week")
 
 for i=1:num_files
     dates_only = datetime(Orbit(i).dt, 'Format', 'yyyy-MM-dd');
@@ -117,9 +128,12 @@ for i=1:num_files
     Orbit(i).min_sec_per_week = min(Orbit(i).sum_sec_per_week);
     Orbit(i).max_sec_per_week = max(Orbit(i).sum_sec_per_week);
     
-    fprintf("(%d)%.1f \t%.2f \t\t[%.2f,\t%.2f] \t\t%.3f \t[%.1f,%.1f]\n", ...
+    fprintf("%-7d %12.1f %14.2f %12.2f %12.2f %14.3f %12.1f %12.1f\n", ...
             i, Orbit(i).alt, Orbit(i).med_gsp_per_week, ...
             Orbit(i).min_gsp_per_week, Orbit(i).max_gsp_per_week, ...
             Orbit(i).med_sec_per_week, ...
             Orbit(i).min_sec_per_week, Orbit(i).max_sec_per_week)
 end
+
+fprintf("\n")
+diary off
