@@ -78,6 +78,11 @@ function src = load_data_budget(xlsx_path, sheet_name)
             s.row = r;
             s.packet_bits = pkt;
             s.rate_hz = num(C{r,col.rate});
+            if isnan(s.rate_hz)
+                warning("load_data_budget:norate", ...
+                    "Row %d (%s) has no rate; treating it as 0.", r, txt(C{r,col.name}));
+                s.rate_hz = 0;
+            end
             s.duty = num(C{r,col.duty});
             s.bits_per_day_sheet = num(C{r,col.day});
 

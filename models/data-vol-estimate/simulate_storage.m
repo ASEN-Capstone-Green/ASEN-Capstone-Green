@@ -11,8 +11,13 @@ function [log, summary] = simulate_storage(cfg)
 %                         is left after the processed queue is empty.
 %   3. Raw housekeeping - all other "Data In" sources, stored per time step.
 %                         Never requested in this model.
-% Raw data (2 and 3) is deleted cfg.retention_s after it was taken, whether
-% or not it was downlinked.
+% Retention (whether or not the raw data was downlinked):
+%   camera raw   - deleted at min(processed packet downlinked +
+%                  cam_keep_after_dl_s, window end + cam_keep_max_s).
+%                  Downlink time stands in for the ground ack (~1 s later).
+%   housekeeping - deleted hk_retention_s after collection.
+% Windows with obs_store = false (over the daily raw-window limit) still
+% produce processed data but store no camera raw.
 %
 % If storage fills, space is freed in this order: oldest unrequested camera
 % raw, oldest housekeeping raw, requested camera raw, and finally new
@@ -22,7 +27,9 @@ function [log, summary] = simulate_storage(cfg)
 %   sim_start, sim_end        datetime (UTC)
 %   dt_s                      step size [s]
 %   capacity_bits             storage capacity [bits]
-%   retention_s               raw retention time [s]
+%   hk_retention_s            housekeeping raw retention [s]
+%   cam_keep_after_dl_s       camera raw kept after processed downlink [s]
+%   cam_keep_max_s            camera raw max age after collection [s]
 %   downlink_rate_bps         usable downlink rate [bits/s]
 %   request_latency_s         time from a processed packet reaching the
 %                             ground to its raw request being onboard [s]
@@ -31,6 +38,7 @@ function [log, summary] = simulate_storage(cfg)
 %   obs_starts, obs_ends      datetime arrays, sorted; may overlap (bits add)
 %   obs_requested             logical, ground will request this window
 %   obs_request_bits          raw bits requested per window (Inf = all)
+%   obs_store                 (optional) logical, false = don't store raw
 %   raw, proc                 structs of rates (from the Data Budget sheet):
 %       .cont_bps      always on
 %       .obs_bps       while the camera is on an object
@@ -47,15 +55,15 @@ function [log, summary] = simulate_storage(cfg)
     se = min(T, (1:n)' * dt);         % step ends
     dur = se - ss;
 
-    ps = seconds(cfg.pass_starts(:) - t0);  % pass starts
-    pe = seconds(cfg.pass_ends(:) - t0);    % pass ends
+    ps = seconds(cfg.pass_starts(:) - t0);
+    pe = seconds(cfg.pass_ends(:) - t0);
     usable = ~cfg.missed_passes(:);
     ps = ps(usable);  pe = pe(usable);
     [ps, ord] = sort(ps);  pe = pe(ord);
-    np = numel(ps);                         % number of passes
+    np = numel(ps);
 
-    os = seconds(cfg.obs_starts(:) - t0);   % observation starts
-    oe = seconds(cfg.obs_ends(:) - t0);     % observation ends
+    os = seconds(cfg.obs_starts(:) - t0);
+    oe = seconds(cfg.obs_ends(:) - t0);
     m  = numel(os);
     % Windows may overlap (several objects in the FOV at once); their data
     % adds. The pointer logic below needs starts and ends both in order,
@@ -67,7 +75,14 @@ function [log, summary] = simulate_storage(cfg)
     req_bits = cfg.obs_request_bits(:);
     if isscalar(req_bits), req_bits = repmat(req_bits, m, 1); end
 
-    R = cfg.raw;  P = cfg.proc;  ret = cfg.retention_s;
+    store = true(m,1);
+    if isfield(cfg, "obs_store"), store = logical(cfg.obs_store(:)); end
+    req = req & store;    % can't request raw that was never stored
+
+    R = cfg.raw;  P = cfg.proc;
+    hk_ret = cfg.hk_retention_s;
+    cam_after = cfg.cam_keep_after_dl_s;
+    cam_max = cfg.cam_keep_max_s;
     cap = cfg.capacity_bits;
 
     % ---- state
@@ -114,9 +129,11 @@ function [log, summary] = simulate_storage(cfg)
         while j <= m && os(j) < b
             ov = max(0, min(b, oe(j)) - max(a, os(j)));
             if ov > 0
-                x = R.obs_bps * ov;
-                ob(j) = ob(j) + x;  cam_bits = cam_bits + x;
-                cam_s = cam_s + ov;
+                if store(j)
+                    x = R.obs_bps * ov;
+                    ob(j) = ob(j) + x;  cam_bits = cam_bits + x;
+                end
+                cam_s = cam_s + ov;   % processed obs-gated data either way
             end
             j = j + 1;
         end
@@ -130,8 +147,10 @@ function [log, summary] = simulate_storage(cfg)
 
         while next_end <= m && oe(next_end) <= b     % windows ending now
             i = next_end;
-            ob(i) = ob(i) + R.per_obs_bits;
-            cam_bits = cam_bits + R.per_obs_bits;
+            if store(i)
+                ob(i) = ob(i) + R.per_obs_bits;
+                cam_bits = cam_bits + R.per_obs_bits;
+            end
             if req(i)
                 req_target(i) = min(req_bits(i), ob(i));
                 ob_req(i) = req_target(i);
@@ -172,13 +191,17 @@ function [log, summary] = simulate_storage(cfg)
         end
         dl_raw(k) = sent;
 
-        % retention: delete raw older than ret
-        while hk_head <= k && se(hk_head) + ret <= b
+        % retention
+        while hk_head <= k && se(hk_head) + hk_ret <= b
             exp_unreq(k) = exp_unreq(k) + hk(hk_head);
             hk_total = hk_total - hk(hk_head);  hk(hk_head) = 0;
             hk_head = hk_head + 1;
         end
-        while obs_head < next_end && oe(obs_head) + ret <= b
+        % Camera expiry = min(downlink + cam_after, end + cam_max). Both
+        % terms are nondecreasing in window index (processed queue is
+        % FIFO), so windows still expire in index order.
+        while obs_head < next_end && ...
+                min(oe(obs_head) + cam_max, proc_dl_t(obs_head) + cam_after) <= b
             i = obs_head;
             exp_req(k)   = exp_req(k) + ob_req(i);
             exp_unreq(k) = exp_unreq(k) + ob(i) - ob_req(i);
@@ -242,6 +265,7 @@ function [log, summary] = simulate_storage(cfg)
     was_req = req & (1:m)' < next_end;
     tol = 1;   % bits
     summary.n_windows = m;
+    summary.n_not_stored = sum(~store);
     summary.n_requested = sum(was_req);
     summary.n_req_delivered = sum(was_req & req_sent >= req_target - tol);
     summary.n_req_lost = sum(was_req & req_lost > tol);
