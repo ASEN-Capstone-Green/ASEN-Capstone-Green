@@ -28,7 +28,7 @@ function src = load_data_budget(xlsx_path, sheet_name)
 % workbook in Excel after editing it.
 
     if nargin < 2
-        sheet_name = "Data Budget";
+        sheet_name = "Data_Budget";
     end
 
     C = readcell(xlsx_path, "Sheet", sheet_name);
